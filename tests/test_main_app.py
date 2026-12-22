@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from main import RenTaloApp, RentaFacilApp
 from core.billing_engine import STATUS_PAGADO, STATUS_PENDIENTE, STATUS_ATRASADO
 from core.backup_manager import record_backup_completed
+from core.database import DatabaseManager
 from ui.components import BackupWarningBanner, RoomCard
 
 
@@ -121,3 +122,32 @@ def test_app_tenant_id_and_image_viewer_dialogs(test_app, tmp_path):
     rules_dialog_lease = show_house_rules_editor_dialog(test_app.db, lease=updated_lease)
     assert "Reglamento" in rules_dialog_lease.title
     rules_dialog_lease.dismiss()
+
+
+def test_restore_requires_confirmation(test_app, tmp_path):
+    from unittest.mock import patch
+    from core.backup_manager import export_full_backup_zip
+    from ui import dialogs
+
+    source = DatabaseManager(":memory:")
+    source.create_room("Restaurado", 1500.0)
+    backup = export_full_backup_zip(source, tmp_path / "respaldo.zip")
+    before = [r.name for r in test_app.db.get_all_rooms()]
+    restored = []
+
+    with patch.object(dialogs, "get_export_directory", return_value=tmp_path), \
+            patch.object(dialogs, "get_media_directory", return_value=tmp_path):
+        # El diálogo de respaldos completo se construye con el botón nuevo
+        dialogs.show_backup_manager_dialog(test_app.db, test_app.reference_date, lambda: None).dismiss()
+
+        dialog = dialogs.show_restore_confirmation_dialog(test_app.db, str(backup), lambda: restored.append(1))
+        cancel, replace = dialog.buttons
+        cancel.dispatch("on_release")
+        assert [r.name for r in test_app.db.get_all_rooms()] == before and not restored
+
+        replace.dispatch("on_release")
+        assert [r.name for r in test_app.db.get_all_rooms()] == ["Restaurado"]
+        assert restored == [1]
+        assert len(list(tmp_path.glob("antes_de_restaurar_*.zip"))) == 1
+
+        assert dialogs.show_restore_confirmation_dialog(test_app.db, str(tmp_path / "no.zip"), None) is None

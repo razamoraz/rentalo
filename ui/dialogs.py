@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Callable, Optional
 from kivy.metrics import dp
@@ -43,6 +43,8 @@ from core.backup_manager import (
     export_database_to_json,
     export_full_backup_zip,
     merge_backup_file,
+    read_backup_summary,
+    restore_database_from_zip,
     record_backup_completed,
     get_last_backup_date
 )
@@ -1114,7 +1116,7 @@ def show_backup_manager_dialog(
     def create_zip_backup():
         try:
             folder = get_export_directory()
-            ts = reference_date.strftime('%Y%m%d_%H%M%S')
+            ts = f"{reference_date:%Y%m%d}_{datetime.now():%H%M%S}"
             filepath = folder / f"respaldo_rentalo_{ts}.zip"
             export_full_backup_zip(db, filepath, reference_date)
             record_backup_completed(db, reference_date)
@@ -1192,7 +1194,40 @@ def show_backup_manager_dialog(
         adaptive_height=True
     ))
 
-    # --- Sección 3: Exportar CSV para Excel / contador ---
+    # --- Sección 3: Restaurar todo (reemplaza los datos actuales) ---
+    inner.add_widget(_section_label("RESTAURAR TODO"))
+
+    def restore_from_file():
+        def _on_restored():
+            if dialog:
+                dialog.dismiss()
+            on_backup_completed()
+
+        def _on_file_selected(path: Optional[str]):
+            if not path:
+                show_snackbar("No se seleccionó ningún archivo.")
+                return
+            show_restore_confirmation_dialog(db, path, _on_restored)
+        pick_backup_file(_on_file_selected)
+
+    inner.add_widget(MDRectangleFlatIconButton(
+        text="RESTAURAR DESDE ZIP",
+        icon="backup-restore",
+        size_hint=(1, None),
+        height=dp(44),
+        text_color=COLOR_BANNER_WARNING,
+        icon_color=COLOR_BANNER_WARNING,
+        line_color=COLOR_BANNER_WARNING,
+        on_release=lambda x: restore_from_file()
+    ))
+    inner.add_widget(MDLabel(
+        text="Para un teléfono nuevo o reinstalación.\nReemplaza todos los datos actuales.",
+        font_style="Caption",
+        theme_text_color="Hint",
+        adaptive_height=True
+    ))
+
+    # --- Sección 4: Exportar CSV para Excel / contador ---
     inner.add_widget(_section_label("EXPORTAR PARA EXCEL"))
 
     def export_payments():
@@ -1266,6 +1301,57 @@ def show_backup_manager_dialog(
             MDFlatButton(
                 text="CERRAR",
                 on_release=lambda x: dialog.dismiss()
+            )
+        ]
+    )
+    dialog.open()
+    return dialog
+
+
+def show_restore_confirmation_dialog(
+    db: DatabaseManager,
+    backup_path: str,
+    on_restored: Callable[[], None]
+) -> Optional[MDDialog]:
+    """Muestra qué se va a reemplazar y restaura el respaldo solo si se confirma."""
+    try:
+        summary = read_backup_summary(backup_path)
+    except Exception as e:
+        show_snackbar(f"No se puede restaurar: {e}")
+        return None
+
+    dialog = None
+
+    def do_restore():
+        dialog.dismiss()
+        try:
+            safety = get_export_directory() / f"antes_de_restaurar_{datetime.now():%Y%m%d_%H%M%S}.zip"
+            images = restore_database_from_zip(db, backup_path, get_media_directory, safety)
+        except Exception as e:
+            show_snackbar(f"No se restauró nada: {e}")
+            return
+        text = f"Respaldo restaurado con {images['images_merged']} fotos."
+        if images["images_skipped"]:
+            text += f" {images['images_skipped']} fotos no venían en el respaldo."
+        show_snackbar(text)
+        on_restored()
+
+    dialog = MDDialog(
+        title="¿Reemplazar todos los datos?",
+        text=(
+            f"Respaldo del {summary['export_date'] or 'día desconocido'}: {summary['rooms']} cuartos, "
+            f"{summary['leases']} contratos y {summary['payments']} pagos.\n\n"
+            f"Sustituirá lo que hay ahora en la app: {len(db.get_all_rooms())} cuartos, "
+            f"{len(db.get_all_leases(active_only=False))} contratos y {len(db.get_all_payments())} pagos, "
+            "además del reglamento.\n\n"
+            "Antes se guardará una copia de los datos actuales en la carpeta de respaldos."
+        ),
+        buttons=[
+            MDFlatButton(text="CANCELAR", on_release=lambda x: dialog.dismiss()),
+            MDRaisedButton(
+                text="REEMPLAZAR",
+                md_bg_color=COLOR_BANNER_WARNING,
+                on_release=lambda x: do_restore()
             )
         ]
     )

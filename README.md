@@ -30,6 +30,7 @@ Aplicación Android ultra-simple y 100% offline para la gestión mensual de rent
 4. **Sincronización Multi-Supervisor, Edición y Comprobantes de Transferencia (Milestones 4.2 - 4.4):**
    - **Edición de contratos:** Corrección inmediata de errores tipográficos en nombre del inquilino, teléfono WhatsApp, renta acordada o monto del depósito.
    - **Combinación segura de respaldos (Merge):** Permite que varios supervisores compartan respaldos `.zip` (con fotos) o `.json` e integren cuartos, contratos y pagos sin borrar ni duplicar datos existentes.
+   - **Restaurar todo:** Reemplaza los datos actuales, fotos y reglamento por los de un respaldo `.zip` (teléfono nuevo o reinstalación), guardando antes una copia de lo que había.
    - **Comprobantes de transferencia bancaria:** Posibilidad opcional de vincular capturas de pantalla de transferencia bancaria (SPEI/BBVA/etc.) o fotos de recibos a cada pago, almacenados de forma local offline en `comprobantes_pagos/` y consultables con un toque.
 
 5. **Banner Prominente de Respaldo Semestral:**

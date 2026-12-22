@@ -159,10 +159,11 @@ def import_database_from_json(
     Restaura el estado completo de la base de datos desde un archivo JSON dentro de una transacción.
     Si ocurre cualquier error o los datos son inválidos, realiza un rollback completo.
     """
-    path = Path(source_path)
-    with open(path, mode="r", encoding="utf-8") as f:
-        data: Dict[str, Any] = json.load(f)
+    with open(source_path, mode="r", encoding="utf-8") as f:
+        return _restore_backup_data(db, json.load(f), clear_existing)
 
+
+def _restore_backup_data(db: DatabaseManager, data: Dict[str, Any], clear_existing: bool = True) -> bool:
     if not isinstance(data, dict) or "rooms" not in data or "leases" not in data or "payments" not in data:
         raise ValueError("El archivo JSON no tiene la estructura requerida de renTalo.")
 
@@ -524,29 +525,35 @@ def _extract_image(zf: zipfile.ZipFile, info: zipfile.ZipInfo, folder: Path, cre
     return str(dest)
 
 
-def merge_database_from_zip(
-    db: DatabaseManager,
+def _read_zip_data(zf: zipfile.ZipFile) -> Dict[str, Any]:
+    """Lee y valida el JSON de un respaldo .zip."""
+    if BACKUP_JSON_NAME not in zf.namelist():
+        raise ValueError("El ZIP no es un respaldo de renTalo.")
+    data = json.loads(zf.read(BACKUP_JSON_NAME).decode("utf-8"))
+    if not isinstance(data, dict) or not all(k in data for k in ("rooms", "leases", "payments")):
+        raise ValueError("El respaldo no tiene la estructura requerida de renTalo.")
+    return data
+
+
+def _apply_zip(
     source_path: Union[str, Path],
-    get_media_dir: Callable[[str], Path]
-) -> Dict[str, Any]:
+    get_media_dir: Callable[[str], Path],
+    apply: Callable[[Dict[str, Any]], Any]
+) -> Tuple[Any, Dict[str, int]]:
     """
-    Combina un respaldo .zip de export_full_backup_zip, incluidas sus imágenes.
+    Copia las imágenes de un respaldo .zip a este teléfono y llama a apply con los datos.
+    Si algo falla, borra las imágenes copiadas.
 
     Las rutas del JSON pertenecen al otro teléfono, así que se sustituyen por las de las copias
-    locales. Si una imagen falta o no se puede atribuir con certeza a un contrato, se omite y se
-    conserva la foto local que hubiera.
+    locales. Si una imagen falta o no se puede atribuir con certeza a un contrato, queda en None.
     """
     created: List[Path] = []
     try:
         with zipfile.ZipFile(source_path) as zf:
+            data = _read_zip_data(zf)
             entries: Dict[str, List[zipfile.ZipInfo]] = {}
             for info in zf.infolist():
                 entries.setdefault(info.filename, []).append(info)
-            if BACKUP_JSON_NAME not in entries:
-                raise ValueError("El ZIP no es un respaldo de renTalo.")
-            data = json.loads(zf.read(BACKUP_JSON_NAME).decode("utf-8"))
-            if not isinstance(data, dict) or not all(k in data for k in ("rooms", "leases", "payments")):
-                raise ValueError("El respaldo no tiene la estructura requerida de renTalo.")
 
             rooms = {r.get("id"): Room.from_dict(r) for r in data["rooms"]}
             leases = {l.get("id"): Lease.from_dict(l) for l in data["leases"]}
@@ -563,7 +570,7 @@ def merge_database_from_zip(
                     name = _payment_image_entry(rooms, leases, Payment.from_dict(p))
                     claims.setdefault(name, []).append((p, "proof_image_path", "comprobantes_pagos"))
 
-            images_merged = images_skipped = 0
+            images = {"images_merged": 0, "images_skipped": 0}
             for name, records in claims.items():
                 infos = entries.get(name, [])
                 # Dos contratos del mismo inquilino y cuarto repiten nombre. Si alguna foto no
@@ -572,18 +579,57 @@ def merge_database_from_zip(
                 for i, (record, field, subfolder) in enumerate(records):
                     if matched and infos[i].file_size <= MAX_IMPORTED_IMAGE_BYTES:
                         record[field] = _extract_image(zf, infos[i], get_media_dir(subfolder), created)
-                        images_merged += 1
+                        images["images_merged"] += 1
                     else:
                         record[field] = None
-                        images_skipped += 1
-
-        stats = _merge_backup_data(db, data)
+                        images["images_skipped"] += 1
+        return apply(data), images
     except Exception:
         for path in created:
             path.unlink(missing_ok=True)
         raise
 
-    return {**stats, "images_merged": images_merged, "images_skipped": images_skipped}
+
+def merge_database_from_zip(
+    db: DatabaseManager,
+    source_path: Union[str, Path],
+    get_media_dir: Callable[[str], Path]
+) -> Dict[str, Any]:
+    """
+    Combina un respaldo .zip de export_full_backup_zip, incluidas sus imágenes.
+    Si una imagen no viene en el respaldo, se conserva la foto local que hubiera.
+    """
+    stats, images = _apply_zip(source_path, get_media_dir, lambda data: _merge_backup_data(db, data))
+    return {**stats, **images}
+
+
+def read_backup_summary(source_path: Union[str, Path]) -> Dict[str, Any]:
+    """Valida un respaldo .zip y resume su contenido sin modificar nada."""
+    if not zipfile.is_zipfile(source_path):
+        raise ValueError("Elija un respaldo .zip creado con RESPALDAR TODO.")
+    with zipfile.ZipFile(source_path) as zf:
+        data = _read_zip_data(zf)
+    return {
+        "export_date": data.get("export_date"),
+        "rooms": len(data["rooms"]),
+        "leases": len(data["leases"]),
+        "payments": len(data["payments"])
+    }
+
+
+def restore_database_from_zip(
+    db: DatabaseManager,
+    source_path: Union[str, Path],
+    get_media_dir: Callable[[str], Path],
+    safety_backup_path: Union[str, Path]
+) -> Dict[str, int]:
+    """
+    Reemplaza todos los datos (incluidos reglamento y ajustes) por los de un respaldo .zip.
+    Antes guarda los datos actuales en safety_backup_path; si eso falla, no se restaura nada.
+    """
+    export_full_backup_zip(db, safety_backup_path)
+    _, images = _apply_zip(source_path, get_media_dir, lambda data: _restore_backup_data(db, data))
+    return images
 
 
 def merge_backup_file(

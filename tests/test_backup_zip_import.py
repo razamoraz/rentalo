@@ -3,7 +3,12 @@ import zipfile
 
 import pytest
 
-from core.backup_manager import export_full_backup_zip, merge_backup_file
+from core.backup_manager import (
+    export_full_backup_zip,
+    merge_backup_file,
+    read_backup_summary,
+    restore_database_from_zip
+)
 from core.database import DatabaseManager
 
 
@@ -143,3 +148,81 @@ def test_plain_json_still_imports(phones, tmp_path):
     path = export_database_to_json(a, tmp_path / "respaldo.json")
     b = DatabaseManager(":memory:")
     assert merge_backup_file(b, path, phones[1])["rooms_merged"] == 1
+
+
+@pytest.fixture
+def source_backup(phones, tmp_path):
+    """Respaldo del teléfono A: una inquilina con foto y reglamento propio."""
+    a = DatabaseManager(":memory:")
+    front = photo(phones[0]("fotos_inquilinos"), "1.jpg", b"INE de Ana")
+    a.create_room("Vacío", 900.0)
+    lease = add_lease(a, a.create_room("Cuarto 1", 2000.0), "Ana", front=front)
+    a.record_payment(lease.id, 2026, 11, 2000.0, "2026-11-02")
+    a.set_setting("house_name", "Casa Ana")
+    return export_full_backup_zip(a, tmp_path / "respaldo.zip")
+
+
+def demo_db():
+    db = DatabaseManager(":memory:")
+    add_lease(db, db.create_room("Demo", 1.0), "Juan Carlos")
+    db.set_setting("house_name", "Demo")
+    db.set_setting("solo_local", "1")
+    return db
+
+
+def snapshot(db):
+    return ([r.to_dict() for r in db.get_all_rooms()],
+            [l.to_dict() for l in db.get_all_leases(active_only=False)],
+            [p.to_dict() for p in db.get_all_payments()], db.get_all_settings())
+
+
+def test_restore_replaces_everything_and_can_be_undone(phones, tmp_path, source_backup):
+    dir_b = phones[1]
+    b = demo_db()
+    before = snapshot(b)
+    safety = tmp_path / "antes.zip"
+
+    assert restore_database_from_zip(b, source_backup, dir_b, safety)["images_merged"] == 1
+
+    assert {r.name for r in b.get_all_rooms()} == {"Vacío", "Cuarto 1"}
+    (ana,) = b.get_all_leases(active_only=False)
+    assert ana.tenant_name == "Ana"
+    assert open(ana.id_front_path, "rb").read() == b"INE de Ana"
+    assert len(b.get_all_payments()) == 1
+    assert b.get_all_settings() == {"house_name": "Casa Ana"}
+
+    restore_database_from_zip(b, safety, dir_b, tmp_path / "otra.zip")
+    assert snapshot(b) == before
+
+
+def test_failed_restore_changes_nothing(phones, tmp_path, source_backup):
+    dir_b = phones[1]
+    b = demo_db()
+    before = snapshot(b)
+    bad = tmp_path / "malo.zip"
+    with zipfile.ZipFile(source_backup) as src, zipfile.ZipFile(bad, "w") as dst:
+        for name in src.namelist():
+            content = src.read(name)
+            if name == "respaldo.json":
+                data = json.loads(content)
+                data["settlements"] = [{"lease_id": 1}]
+                content = json.dumps(data)
+            dst.writestr(name, content)
+    with pytest.raises(KeyError):
+        restore_database_from_zip(b, bad, dir_b, tmp_path / "antes.zip")
+    assert snapshot(b) == before
+    assert all_files(dir_b) == []
+
+    # Sin copia de seguridad no se restaura
+    (tmp_path / "archivo").write_text("x")
+    with pytest.raises(OSError):
+        restore_database_from_zip(b, source_backup, dir_b, tmp_path / "archivo" / "antes.zip")
+    assert snapshot(b) == before
+
+
+def test_backup_summary(source_backup, tmp_path):
+    summary = read_backup_summary(source_backup)
+    assert (summary["rooms"], summary["leases"], summary["payments"]) == (2, 1, 1)
+    (tmp_path / "x.json").write_text("{}")
+    with pytest.raises(ValueError, match="RESPALDAR TODO"):
+        read_backup_summary(tmp_path / "x.json")
