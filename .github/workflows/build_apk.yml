@@ -75,7 +75,15 @@ jobs:
             libgl1-mesa-dev \
             libgles2-mesa-dev
           python -m pip install --upgrade pip
-          pip install buildozer cython virtualenv
+          pip install buildozer==1.6.0 cython virtualenv
+
+      # Buildozer 1.6.0 picks the newest build-tools, previews included, and then requests
+      # "38.0.0rc2" instead of "38.0.0-rc2", which sdkmanager cannot find. Skip previews.
+      - name: Make Buildozer ignore preview build-tools
+        run: |
+          target=$(python -c "import buildozer.targets.android as a; print(a.__file__)")
+          sed -i 's/^        return build_tools_versions$/        return [v for v in build_tools_versions if not v.is_prerelease]/' "$target"
+          grep -q 'if not v.is_prerelease' "$target"
 
       - name: Cache Buildozer Global Directory
         uses: actions/cache@v6
