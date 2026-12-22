@@ -16,7 +16,7 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,json,db
 
 # (list) Source files to exclude
-source.exclude_dirs = tests,bin,.venv,.pytest_cache,.git,exportaciones_rentalo,exportaciones_rentafacil
+source.exclude_dirs = tests,build_android,bin,.venv,.pytest_cache,.git,exportaciones_rentalo,exportaciones_rentafacil
 
 # (str) Application versioning
 version = 1.0.0
@@ -30,8 +30,10 @@ orientation = portrait
 # (bool) Indicate if the application should be fullscreen or not
 fullscreen = 0
 
-# (list) Permissions for WhatsApp links, storage backup, camera/INE photos, local notifications
-android.permissions = INTERNET,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,READ_MEDIA_IMAGES,CAMERA,POST_NOTIFICATIONS,VIBRATE,WAKE_LOCK,RECEIVE_BOOT_COMPLETED
+# (list) Permissions for WhatsApp links, storage backup, local notifications
+# Do NOT add CAMERA or READ_MEDIA_IMAGES: photos go through the system picker and camera app,
+# which need no permission, and declaring CAMERA without holding it blocks the camera intent.
+android.permissions = INTERNET,WRITE_EXTERNAL_STORAGE,POST_NOTIFICATIONS,VIBRATE,WAKE_LOCK,RECEIVE_BOOT_COMPLETED
 
 # (int) Target Android API
 android.api = 34
@@ -50,6 +52,13 @@ android.accept_sdk_license = True
 
 # (str) The Android archs to build for
 android.archs = arm64-v8a
+
+# FileProvider: lets other apps read a shared backup or photo through a content:// URI.
+# The hook adds its <provider> entry to the manifest, which buildozer has no option for.
+android.enable_androidx = True
+android.gradle_dependencies = androidx.core:core:1.6.0
+android.res_xml = build_android/file_paths.xml
+p4a.hook = build_android/p4a_hook.py
 
 # (bool) Enables Android auto backup feature
 android.allow_backup = True

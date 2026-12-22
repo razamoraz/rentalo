@@ -63,7 +63,7 @@ from core.notifications import (
     get_monthly_reminder_status,
     mark_notification_sent
 )
-from ui.android_bridge import open_whatsapp, send_local_notification
+from ui.android_bridge import open_whatsapp, request_notification_permission, send_local_notification
 
 
 class RenTaloApp(MDApp):
@@ -134,8 +134,8 @@ class RenTaloApp(MDApp):
         # Cargar tarjetas y banner
         self.refresh_ui()
 
-        # Comprobar recordatorios locales mensuales
-        self.check_monthly_notifications()
+        # Comprobar recordatorios locales mensuales (Android 13+ exige pedir permiso antes)
+        request_notification_permission(self.check_monthly_notifications)
 
         return self.root_screen
 

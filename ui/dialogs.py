@@ -114,6 +114,10 @@ def show_image_viewer_dialog(title: str, image_path: str) -> MDDialog:
             adaptive_height=True
         ))
 
+    def open_external():
+        if not view_image_file(str(path_obj)):
+            show_snackbar("No se pudo abrir la imagen en otra app.")
+
     dialog = None
     buttons = [
         MDFlatButton(
@@ -125,7 +129,7 @@ def show_image_viewer_dialog(title: str, image_path: str) -> MDDialog:
         buttons.append(
             MDFlatButton(
                 text="ABRIR EXTERNO",
-                on_release=lambda x: view_image_file(str(path_obj))
+                on_release=lambda x: open_external()
             )
         )
 
@@ -1113,9 +1117,12 @@ def show_backup_manager_dialog(
             filepath = folder / f"respaldo_rentalo_{ts}.zip"
             export_full_backup_zip(db, filepath, reference_date)
             record_backup_completed(db, reference_date)
-            share_file(str(filepath), mime_type="application/zip",
-                       title="Enviar respaldo por WhatsApp")
-            show_snackbar("Respaldo ZIP con imágenes generado.")
+            shared = share_file(str(filepath), mime_type="application/zip",
+                                title="Enviar respaldo por WhatsApp")
+            if shared["success"]:
+                show_snackbar("Respaldo ZIP con imágenes generado.")
+            else:
+                show_snackbar(f"Respaldo guardado, pero no se pudo compartir:\n{filepath}")
             if dialog:
                 dialog.dismiss()
             on_backup_completed()
@@ -1189,9 +1196,12 @@ def show_backup_manager_dialog(
             filename = f"pagos_rentalo_{reference_date.strftime('%Y%m%d')}.csv"
             filepath = folder / filename
             export_payments_csv(db, filepath)
-            share_file(str(filepath), mime_type="text/csv",
-                       title="Enviar historial de pagos")
-            show_snackbar(f"CSV exportado. Ábralo en Excel o\nenvíelo al contador por WhatsApp.")
+            shared = share_file(str(filepath), mime_type="text/csv",
+                                title="Enviar historial de pagos")
+            if shared["success"]:
+                show_snackbar("CSV exportado. Ábralo en Excel o\nenvíelo al contador por WhatsApp.")
+            else:
+                show_snackbar(f"CSV guardado, pero no se pudo compartir:\n{filepath}")
         except Exception as e:
             show_snackbar(f"Error al exportar: {e}")
 
@@ -1201,9 +1211,12 @@ def show_backup_manager_dialog(
             filename = f"cuartos_rentalo_{reference_date.strftime('%Y%m%d')}.csv"
             filepath = folder / filename
             export_rooms_status_csv(db, filepath, reference_date=reference_date)
-            share_file(str(filepath), mime_type="text/csv",
-                       title="Enviar estado de cuartos")
-            show_snackbar(f"CSV exportado. Ábralo en Excel o\nenvíelo al contador por WhatsApp.")
+            shared = share_file(str(filepath), mime_type="text/csv",
+                                title="Enviar estado de cuartos")
+            if shared["success"]:
+                show_snackbar("CSV exportado. Ábralo en Excel o\nenvíelo al contador por WhatsApp.")
+            else:
+                show_snackbar(f"CSV guardado, pero no se pudo compartir:\n{filepath}")
         except Exception as e:
             show_snackbar(f"Error al exportar: {e}")
 

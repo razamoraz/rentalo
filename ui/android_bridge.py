@@ -7,6 +7,13 @@ import webbrowser
 from pathlib import Path
 from typing import Dict, Any, Optional, Callable
 
+from kivy.logger import Logger
+
+
+def _is_android() -> bool:
+    from kivy.utils import platform
+    return platform == "android"
+
 
 def get_media_directory(subfolder: str) -> Path:
     """
@@ -104,7 +111,8 @@ def pick_image_file(on_selected: Callable[[Optional[str]], None]) -> bool:
         on_selected=on_selected,
         title="Seleccionar imagen",
         plyer_filters=[["Imágenes", "*.png", "*.jpg", "*.jpeg", "*.webp"]],
-        tk_filetypes=[("Imágenes", "*.png *.jpg *.jpeg *.webp"), ("Todos", "*.*")]
+        tk_filetypes=[("Imágenes", "*.png *.jpg *.jpeg *.webp"), ("Todos", "*.*")],
+        android_mime="image/*"
     )
 
 
@@ -117,7 +125,9 @@ def pick_json_file(on_selected: Callable[[Optional[str]], None]) -> bool:
         on_selected=on_selected,
         title="Seleccionar archivo de respaldo (.json)",
         plyer_filters=[["Respaldos JSON", "*.json"]],
-        tk_filetypes=[("Archivos JSON", "*.json"), ("Todos", "*.*")]
+        tk_filetypes=[("Archivos JSON", "*.json"), ("Todos", "*.*")],
+        # Muchos proveedores no reconocen .json; filtrar por MIME lo mostraría deshabilitado
+        android_mime="*/*"
     )
 
 
@@ -125,9 +135,20 @@ def _pick_file(
     on_selected: Callable[[Optional[str]], None],
     title: str,
     plyer_filters: list,
-    tk_filetypes: list
+    tk_filetypes: list,
+    android_mime: str
 ) -> bool:
     """Implementación interna del selector de archivos con fallbacks."""
+    if _is_android():
+        try:
+            from ui.android_media import pick_file
+            pick_file(on_selected, android_mime)
+            return True
+        except Exception as e:
+            Logger.error(f"renTalo: no se pudo abrir el selector de archivos: {e}")
+            on_selected(None)
+            return False
+
     try:
         from plyer import filechooser  # type: ignore
 
@@ -166,9 +187,19 @@ def _pick_file(
 
 def capture_camera_photo(on_captured: Callable[[Optional[str]], None], filename_prefix: str = "captura") -> bool:
     """
-    Lanza la cámara nativa del dispositivo mediante plyer.camera y guarda la foto temporalmente
-    para ser comprimida. En escritorio sin cámara soportada retorna False de forma segura.
+    Lanza la cámara nativa del dispositivo y guarda la foto temporalmente para ser comprimida.
+    En escritorio sin cámara soportada retorna False de forma segura.
     """
+    if _is_android():
+        try:
+            from ui.android_media import take_photo
+            take_photo(on_captured, filename_prefix)
+            return True
+        except Exception as e:
+            Logger.error(f"renTalo: no se pudo abrir la cámara: {e}")
+            on_captured(None)
+            return False
+
     try:
         from plyer import camera  # type: ignore
         tmp_dir = Path(tempfile.gettempdir())
@@ -195,25 +226,14 @@ def view_image_file(image_path: str) -> bool:
     if not path_obj.exists():
         return False
 
-    try:
-        from kivy.utils import platform
-        if platform == "android":
-            from jnius import autoclass, cast  # type: ignore
-            Intent = autoclass("android.content.Intent")
-            Uri = autoclass("android.net.Uri")
-            File = autoclass("java.io.File")
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-
-            intent = Intent(Intent.ACTION_VIEW)
-            file_java = File(str(path_obj.resolve()))
-            uri = Uri.fromFile(file_java)
-            intent.setDataAndType(uri, "image/*")
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-
-            PythonActivity.mActivity.startActivity(intent)
+    if _is_android():
+        try:
+            from ui.android_media import view_image
+            view_image(image_path)
             return True
-    except Exception:
-        pass
+        except Exception as e:
+            Logger.error(f"renTalo: no se pudo abrir la imagen: {e}")
+            return False
 
     try:
         webbrowser.open(f"file://{path_obj.resolve()}")
@@ -311,6 +331,21 @@ def open_whatsapp(phone: str, message: str) -> bool:
         return False
 
 
+def request_notification_permission(on_granted: Callable[[], None]) -> None:
+    """
+    Ejecuta on_granted cuando la app puede mostrar notificaciones, pidiendo el permiso si falta.
+    Fuera de Android se ejecuta de inmediato.
+    """
+    if not _is_android():
+        on_granted()
+        return
+    try:
+        from ui.android_media import request_notifications
+        request_notifications(lambda granted: on_granted() if granted else None)
+    except Exception as e:
+        Logger.error(f"renTalo: no se pudo solicitar el permiso de notificaciones: {e}")
+
+
 def send_local_notification(title: str, message: str) -> bool:
     """
     Envía una notificación local en el dispositivo Android mediante plyer o PyJNIus.
@@ -368,41 +403,27 @@ def send_local_notification(title: str, message: str) -> bool:
 
 def share_file(file_path: str, mime_type: str = "text/plain", title: str = "Compartir respaldo") -> Dict[str, Any]:
     """
-    Comparte un archivo (CSV o JSON) usando el selector de Android (Share Intent) o plyer.
+    Comparte un archivo (ZIP o CSV) con el menú Compartir de Android, o plyer en otras plataformas.
     En escritorio confirma la ruta donde quedó guardado.
     """
     path_obj = Path(file_path)
     if not path_obj.exists():
         return {"success": False, "error": f"El archivo {file_path} no existe."}
 
+    if _is_android():
+        try:
+            from ui.android_media import share as share_android
+            share_android(file_path, mime_type, title)
+            return {"success": True, "path": file_path, "method": "android.intent"}
+        except Exception as e:
+            Logger.error(f"renTalo: no se pudo compartir el archivo: {e}")
+            return {"success": False, "path": file_path, "error": str(e)}
+
     # Intentar con plyer.share
     try:
         from plyer import share  # type: ignore
         share.share_file(file_path)
         return {"success": True, "path": file_path, "method": "plyer.share"}
-    except Exception:
-        pass
-
-    # Intentar con intent nativo de Android
-    try:
-        from kivy.utils import platform
-        if platform == "android":
-            from jnius import autoclass, cast  # type: ignore
-            Intent = autoclass("android.content.Intent")
-            Uri = autoclass("android.net.Uri")
-            File = autoclass("java.io.File")
-            PythonActivity = autoclass("org.kivy.android.PythonActivity")
-
-            share_intent = Intent(Intent.ACTION_SEND)
-            share_intent.setType(mime_type)
-
-            file_java = File(file_path)
-            uri = Uri.fromFile(file_java)
-            share_intent.putExtra(Intent.EXTRA_STREAM, cast("android.os.Parcelable", uri))
-
-            chooser = Intent.createChooser(share_intent, title)
-            PythonActivity.mActivity.startActivity(chooser)
-            return {"success": True, "path": file_path, "method": "android.intent"}
     except Exception:
         pass
 

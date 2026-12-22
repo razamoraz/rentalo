@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Únicas carpetas que la app puede compartir con otras; la base de datos queda fuera. -->
+<paths>
+    <files-path name="ine" path="fotos_inquilinos/" />
+    <files-path name="comprobantes" path="comprobantes_pagos/" />
+    <files-path name="exportaciones" path="app/exportaciones_rentalo/" />
+    <external-path name="respaldos" path="Download/renTalo/" />
+</paths>
