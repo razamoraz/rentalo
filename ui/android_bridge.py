@@ -116,16 +116,16 @@ def pick_image_file(on_selected: Callable[[Optional[str]], None]) -> bool:
     )
 
 
-def pick_json_file(on_selected: Callable[[Optional[str]], None]) -> bool:
+def pick_backup_file(on_selected: Callable[[Optional[str]], None]) -> bool:
     """
-    Abre el selector nativo de archivos para elegir un archivo .json de respaldo.
+    Abre el selector nativo de archivos para elegir un respaldo .zip o .json.
     Invoca on_selected(ruta) o on_selected(None) si se cancela.
     """
     return _pick_file(
         on_selected=on_selected,
-        title="Seleccionar archivo de respaldo (.json)",
-        plyer_filters=[["Respaldos JSON", "*.json"]],
-        tk_filetypes=[("Archivos JSON", "*.json"), ("Todos", "*.*")],
+        title="Seleccionar respaldo (.zip o .json)",
+        plyer_filters=[["Respaldos renTalo", "*.zip", "*.json"]],
+        tk_filetypes=[("Respaldos renTalo", "*.zip *.json"), ("Todos", "*.*")],
         # Muchos proveedores no reconocen .json; filtrar por MIME lo mostraría deshabilitado
         android_mime="*/*"
     )

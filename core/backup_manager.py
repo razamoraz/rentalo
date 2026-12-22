@@ -1,10 +1,11 @@
 import csv
+import hashlib
 import json
 import re
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
-from typing import Optional, Union, Dict, Any, List
+from typing import Optional, Union, Dict, Any, List, Callable, Tuple
 
 from core.database import DatabaseManager
 from core.models import Room, Lease, Payment
@@ -278,10 +279,11 @@ def merge_database_from_json(
     - Inserta o actualiza pagos mediante la restricción de unicidad (lease_id, billing_year, billing_month).
     - Preserva configuraciones sin sobreescritura destructiva.
     """
-    path = Path(source_path)
-    with open(path, mode="r", encoding="utf-8") as f:
-        data: Dict[str, Any] = json.load(f)
+    with open(source_path, mode="r", encoding="utf-8") as f:
+        return _merge_backup_data(db, json.load(f))
 
+
+def _merge_backup_data(db: DatabaseManager, data: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(data, dict) or "rooms" not in data or "leases" not in data or "payments" not in data:
         raise ValueError("El archivo JSON no tiene la estructura requerida de renTalo.")
 
@@ -486,6 +488,115 @@ def _sanitize_filename(name: str) -> str:
     return name[:60] if name else "sin_nombre"
 
 
+def _lease_image_entry(rooms: Dict[Any, Room], lease: Lease, label: str, image_path: str) -> str:
+    """Nombre dentro del ZIP de una imagen de contrato; lo comparten exportación e importación."""
+    room = rooms.get(lease.room_id)
+    room_name = _sanitize_filename(room.name) if room else f"cuarto_{lease.room_id}"
+    ext = Path(image_path).suffix or ".jpg"
+    return f"imagenes/{room_name}_{_sanitize_filename(lease.tenant_name)}/{label}{ext}"
+
+
+def _payment_image_entry(rooms: Dict[Any, Room], leases: Dict[Any, Lease], payment: Payment) -> str:
+    """Nombre dentro del ZIP de un comprobante de pago."""
+    label = f"comprobante_{payment.billing_year}_{get_spanish_month_name(payment.billing_month).capitalize()}"
+    lease = leases.get(payment.lease_id)
+    if lease:
+        return _lease_image_entry(rooms, lease, label, payment.proof_image_path)
+    ext = Path(payment.proof_image_path).suffix or ".jpg"
+    return f"imagenes/contrato_{payment.lease_id}/{label}{ext}"
+
+
+INE_LABELS = (("id_front_path", "INE_frente"), ("id_back_path", "INE_reverso"))
+BACKUP_JSON_NAME = "respaldo.json"
+MAX_IMPORTED_IMAGE_BYTES = 40 * 1024 * 1024
+
+
+def _extract_image(zf: zipfile.ZipFile, info: zipfile.ZipInfo, folder: Path, created: List[Path]) -> str:
+    """
+    Guarda una imagen del ZIP con un nombre derivado de su contenido: reimportar no la duplica
+    y nunca sobrescribe las fotos locales, cuyos nombres usan los ID de este dispositivo.
+    """
+    content = zf.read(info)
+    dest = folder / f"importado_{hashlib.sha256(content).hexdigest()[:24]}{Path(info.filename).suffix}"
+    if not dest.exists():
+        created.append(dest)
+        dest.write_bytes(content)
+    return str(dest)
+
+
+def merge_database_from_zip(
+    db: DatabaseManager,
+    source_path: Union[str, Path],
+    get_media_dir: Callable[[str], Path]
+) -> Dict[str, Any]:
+    """
+    Combina un respaldo .zip de export_full_backup_zip, incluidas sus imágenes.
+
+    Las rutas del JSON pertenecen al otro teléfono, así que se sustituyen por las de las copias
+    locales. Si una imagen falta o no se puede atribuir con certeza a un contrato, se omite y se
+    conserva la foto local que hubiera.
+    """
+    created: List[Path] = []
+    try:
+        with zipfile.ZipFile(source_path) as zf:
+            entries: Dict[str, List[zipfile.ZipInfo]] = {}
+            for info in zf.infolist():
+                entries.setdefault(info.filename, []).append(info)
+            if BACKUP_JSON_NAME not in entries:
+                raise ValueError("El ZIP no es un respaldo de renTalo.")
+            data = json.loads(zf.read(BACKUP_JSON_NAME).decode("utf-8"))
+            if not isinstance(data, dict) or not all(k in data for k in ("rooms", "leases", "payments")):
+                raise ValueError("El respaldo no tiene la estructura requerida de renTalo.")
+
+            rooms = {r.get("id"): Room.from_dict(r) for r in data["rooms"]}
+            leases = {l.get("id"): Lease.from_dict(l) for l in data["leases"]}
+
+            # Registros que reclaman cada entrada, en el mismo orden en que se exportan
+            claims: Dict[str, List[Tuple[Dict[str, Any], str, str]]] = {}
+            for l in data["leases"]:
+                for field, label in INE_LABELS:
+                    if l.get(field):
+                        name = _lease_image_entry(rooms, Lease.from_dict(l), label, l[field])
+                        claims.setdefault(name, []).append((l, field, "fotos_inquilinos"))
+            for p in data["payments"]:
+                if p.get("proof_image_path"):
+                    name = _payment_image_entry(rooms, leases, Payment.from_dict(p))
+                    claims.setdefault(name, []).append((p, "proof_image_path", "comprobantes_pagos"))
+
+            images_merged = images_skipped = 0
+            for name, records in claims.items():
+                infos = entries.get(name, [])
+                # Dos contratos del mismo inquilino y cuarto repiten nombre. Si alguna foto no
+                # se exportó, no hay forma de saber de quién es cada una: no se adivina.
+                matched = len(infos) == len(records)
+                for i, (record, field, subfolder) in enumerate(records):
+                    if matched and infos[i].file_size <= MAX_IMPORTED_IMAGE_BYTES:
+                        record[field] = _extract_image(zf, infos[i], get_media_dir(subfolder), created)
+                        images_merged += 1
+                    else:
+                        record[field] = None
+                        images_skipped += 1
+
+        stats = _merge_backup_data(db, data)
+    except Exception:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
+
+    return {**stats, "images_merged": images_merged, "images_skipped": images_skipped}
+
+
+def merge_backup_file(
+    db: DatabaseManager,
+    source_path: Union[str, Path],
+    get_media_dir: Callable[[str], Path]
+) -> Dict[str, Any]:
+    """Combina un respaldo .zip o .json, según su contenido (WhatsApp puede cambiar el nombre)."""
+    if zipfile.is_zipfile(source_path):
+        return merge_database_from_zip(db, source_path, get_media_dir)
+    return merge_database_from_json(db, source_path)
+
+
 def export_full_backup_zip(
     db: DatabaseManager,
     target_path: Union[str, Path],
@@ -530,22 +641,16 @@ def export_full_backup_zip(
 
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         # 1. Base de datos JSON
-        zf.writestr("respaldo.json", json.dumps(json_data, ensure_ascii=False, indent=2))
+        zf.writestr(BACKUP_JSON_NAME, json.dumps(json_data, ensure_ascii=False, indent=2))
 
         # 2. Fotos de INE por contrato
         for lease in leases:
-            room = rooms_map.get(lease.room_id)
-            room_name = _sanitize_filename(room.name) if room else f"cuarto_{lease.room_id}"
-            tenant_name = _sanitize_filename(lease.tenant_name)
-            folder = f"imagenes/{room_name}_{tenant_name}"
-
-            for attr, label in [("id_front_path", "INE_frente"), ("id_back_path", "INE_reverso")]:
+            for attr, label in INE_LABELS:
                 img_path_str = getattr(lease, attr, None)
                 if img_path_str:
                     img_path = Path(img_path_str)
                     if img_path.exists():
-                        ext = img_path.suffix or ".jpg"
-                        zf.write(img_path, f"{folder}/{label}{ext}")
+                        zf.write(img_path, _lease_image_entry(rooms_map, lease, label, img_path_str))
                         images_added += 1
 
         # 3. Comprobantes de pago
@@ -556,18 +661,7 @@ def export_full_backup_zip(
             if not img_path.exists():
                 continue
 
-            lease = leases_map.get(payment.lease_id)
-            if lease:
-                room = rooms_map.get(lease.room_id)
-                room_name = _sanitize_filename(room.name) if room else f"cuarto_{lease.room_id}"
-                tenant_name = _sanitize_filename(lease.tenant_name)
-                folder = f"imagenes/{room_name}_{tenant_name}"
-            else:
-                folder = f"imagenes/contrato_{payment.lease_id}"
-
-            month_name = get_spanish_month_name(payment.billing_month).capitalize()
-            ext = img_path.suffix or ".jpg"
-            zf.write(img_path, f"{folder}/comprobante_{payment.billing_year}_{month_name}{ext}")
+            zf.write(img_path, _payment_image_entry(rooms_map, leases_map, payment))
             images_added += 1
 
     return path

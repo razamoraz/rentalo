@@ -42,7 +42,7 @@ from core.backup_manager import (
     export_rooms_status_csv,
     export_database_to_json,
     export_full_backup_zip,
-    merge_database_from_json,
+    merge_backup_file,
     record_backup_completed,
     get_last_backup_date
 )
@@ -53,7 +53,8 @@ from ui.android_bridge import (
     save_payment_proof,
     save_tenant_id_photo,
     pick_image_file,
-    pick_json_file,
+    pick_backup_file,
+    get_media_directory,
     capture_camera_photo,
     view_image_file
 )
@@ -1156,21 +1157,25 @@ def show_backup_manager_dialog(
                 show_snackbar("No se seleccionó ningún archivo.")
                 return
             try:
-                stats = merge_database_from_json(db, path)
+                stats = merge_backup_file(db, path, get_media_directory)
+                photos = f", +{stats['images_merged']} fotos" if "images_merged" in stats else ""
+                if stats.get("images_skipped"):
+                    photos += f" ({stats['images_skipped']} no incluidas en el respaldo)"
                 show_snackbar(
                     f"Datos combinados:\n"
                     f"+{stats['rooms_merged']} cuartos, +{stats['leases_merged']} contratos, "
-                    f"+{stats['payments_merged']} pagos, +{stats.get('settlements_merged', 0)} finiquitos."
+                    f"+{stats['payments_merged']} pagos, +{stats.get('settlements_merged', 0)} finiquitos"
+                    f"{photos}."
                 )
                 if dialog:
                     dialog.dismiss()
                 on_backup_completed()
             except Exception as e:
                 show_snackbar(f"Error al combinar: {e}")
-        pick_json_file(_on_file_selected)
+        pick_backup_file(_on_file_selected)
 
     btn_merge = MDFillRoundFlatIconButton(
-        text="IMPORTAR ARCHIVO .JSON",
+        text="IMPORTAR RESPALDO",
         icon="file-import-outline",
         size_hint=(1, None),
         height=dp(44),
@@ -1181,7 +1186,7 @@ def show_backup_manager_dialog(
     )
     inner.add_widget(btn_merge)
     inner.add_widget(MDLabel(
-        text="Seleccione el .json recibido por WhatsApp\no descargado de otro dispositivo.",
+        text="Seleccione el .zip (o .json) recibido por WhatsApp\no descargado de otro dispositivo.",
         font_style="Caption",
         theme_text_color="Hint",
         adaptive_height=True
