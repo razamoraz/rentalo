@@ -107,11 +107,13 @@ jobs:
         env:
           KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
         run: |
+          # Gradle prefers $XDG_CONFIG_HOME/.android (set on GitHub runners) over ~/.android
+          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
+          mkdir -p ~/.android
           if [ -z "$KEYSTORE" ]; then
             echo "::warning::ANDROID_DEBUG_KEYSTORE_B64 is not set: this APK cannot update an installed app"
             exit 0
           fi
-          mkdir -p ~/.android
           echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
           keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
 
