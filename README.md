@@ -55,17 +55,19 @@ Aplicación Android ultra-simple y 100% offline para la gestión mensual de rent
 
 ## 🤖 CI/CD Automatizado con GitHub Actions
 
-Los workflows `.github/workflows/build_apk.yml` y `.github/workflows/build_ios.yml` automatizan:
+El workflow `.github/workflows/build_apk.yml` automatiza:
 1. **Ejecución de las pruebas unitarias** en display virtual Xvfb en `ubuntu-latest`.
 2. **Compilación automática del APK debug de Android** con `buildozer` en `ubuntu-22.04` (JDK 17 + Python 3.11).
-3. **Compilación del proyecto Xcode para iOS** mediante `kivy-ios` en `macos-15` con configuración automática de `Info.plist`.
-4. **Publicación de artefactos descargables** (`renTalo-Debug-APK` y `renTalo-iOS-Xcode-Project`) en GitHub Actions en cada `push` a las ramas `main` y `master`.
+3. **Firma fija del APK** con el secreto `ANDROID_DEBUG_KEYSTORE_B64`, para actualizar la app sin desinstalarla.
+4. **Publicación del APK descargable** (`renTalo-Debug-APK`) en GitHub Actions en cada `push` a las ramas `main` y `master`.
+
+La compilación para iOS no está probada en un iPhone y vive en la rama `ios`.
 
 ---
 
-## 🗺️ Hoja de Ruta y Soporte Multiplataforma (Android / iOS)
+## 🗺️ Hoja de Ruta
 
-Consulta [ROADMAP.md](ROADMAP.md) para conocer la evaluación actual, el nuevo alcance propuesto y las decisiones pendientes.
+Consulta [ROADMAP.md](ROADMAP.md) para conocer la evaluación actual, el nuevo alcance y las decisiones tomadas.
 
 ---
 
