@@ -1,8 +1,14 @@
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Union, List, Dict
 from core.models import Room, Lease, Payment, DepositDeduction, LeaseSettlement
+
+
+def _now() -> str:
+    """Marca de tiempo UTC de ancho fijo, comparable como texto."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 class DatabaseManager:
@@ -46,7 +52,8 @@ class DatabaseManager:
                     deposit_amount REAL NOT NULL DEFAULT 0.0,
                     initial_rent REAL,
                     id_front_path TEXT,
-                    id_back_path TEXT
+                    id_back_path TEXT,
+                    updated_at TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS payments (
@@ -58,6 +65,7 @@ class DatabaseManager:
                     paid_date TEXT NOT NULL,
                     proof_image_path TEXT,
                     payment_method TEXT DEFAULT 'TRANSFERENCIA',
+                    updated_at TEXT,
                     UNIQUE(lease_id, billing_year, billing_month)
                 );
 
@@ -89,6 +97,8 @@ class DatabaseManager:
                 self.conn.execute("ALTER TABLE leases ADD COLUMN id_front_path TEXT")
             if "id_back_path" not in existing_cols:
                 self.conn.execute("ALTER TABLE leases ADD COLUMN id_back_path TEXT")
+            if "updated_at" not in existing_cols:
+                self.conn.execute("ALTER TABLE leases ADD COLUMN updated_at TEXT")
 
             cursor_pay = self.conn.execute("PRAGMA table_info(payments)")
             pay_cols = [r["name"] for r in cursor_pay.fetchall()]
@@ -96,6 +106,8 @@ class DatabaseManager:
                 self.conn.execute("ALTER TABLE payments ADD COLUMN proof_image_path TEXT")
             if "payment_method" not in pay_cols:
                 self.conn.execute("ALTER TABLE payments ADD COLUMN payment_method TEXT DEFAULT 'TRANSFERENCIA'")
+            if "updated_at" not in pay_cols:
+                self.conn.execute("ALTER TABLE payments ADD COLUMN updated_at TEXT")
 
     # ---------------------------------------------------------
     # ROOMS CRUD
@@ -188,14 +200,16 @@ class DatabaseManager:
         if active_lease:
             raise ValueError(f"El cuarto '{room.name}' ya tiene un contrato activo.")
 
+        updated_at = _now()
         with self.conn:
             cursor = self.conn.execute(
                 """
                 INSERT INTO leases (
                     room_id, tenant_name, tenant_phone, monthly_rent, start_date,
-                    end_date, is_active, deposit_amount, initial_rent, id_front_path, id_back_path
+                    end_date, is_active, deposit_amount, initial_rent, id_front_path, id_back_path,
+                    updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, NULL, 1, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, NULL, 1, ?, ?, ?, ?, ?)
                 """,
                 (
                     room_id,
@@ -206,7 +220,8 @@ class DatabaseManager:
                     float(deposit_amount),
                     float(initial_rent) if initial_rent is not None else None,
                     id_front_path,
-                    id_back_path
+                    id_back_path,
+                    updated_at
                 )
             )
             lease_id = cursor.lastrowid
@@ -224,7 +239,8 @@ class DatabaseManager:
             deposit_amount=float(deposit_amount),
             initial_rent=float(initial_rent) if initial_rent is not None else None,
             id_front_path=id_front_path,
-            id_back_path=id_back_path
+            id_back_path=id_back_path,
+            updated_at=updated_at
         )
 
     def end_lease(self, lease_id: int, end_date: str) -> Lease:
@@ -232,10 +248,11 @@ class DatabaseManager:
         if not lease:
             raise ValueError(f"Contrato con ID {lease_id} no encontrado.")
 
+        updated_at = _now()
         with self.conn:
             self.conn.execute(
-                "UPDATE leases SET is_active = 0, end_date = ? WHERE id = ?",
-                (end_date, lease_id)
+                "UPDATE leases SET is_active = 0, end_date = ?, updated_at = ? WHERE id = ?",
+                (end_date, updated_at, lease_id)
             )
             self.conn.execute("UPDATE rooms SET is_occupied = 0 WHERE id = ?", (lease.room_id,))
 
@@ -251,7 +268,8 @@ class DatabaseManager:
             deposit_amount=lease.deposit_amount,
             initial_rent=lease.initial_rent,
             id_front_path=lease.id_front_path,
-            id_back_path=lease.id_back_path
+            id_back_path=lease.id_back_path,
+            updated_at=updated_at
         )
 
     def update_lease(
@@ -284,10 +302,11 @@ class DatabaseManager:
                 """
                 UPDATE leases
                 SET tenant_name = ?, tenant_phone = ?, monthly_rent = ?, deposit_amount = ?,
-                    start_date = ?, initial_rent = ?, id_front_path = ?, id_back_path = ?
+                    start_date = ?, initial_rent = ?, id_front_path = ?, id_back_path = ?,
+                    updated_at = ?
                 WHERE id = ?
                 """,
-                (new_name, new_phone, new_rent, new_deposit, new_start, new_initial, new_front, new_back, lease_id)
+                (new_name, new_phone, new_rent, new_deposit, new_start, new_initial, new_front, new_back, _now(), lease_id)
             )
 
         updated = self.get_lease(lease_id)
@@ -309,7 +328,8 @@ class DatabaseManager:
             deposit_amount=row["deposit_amount"] if "deposit_amount" in row_keys and row["deposit_amount"] is not None else 0.0,
             initial_rent=row["initial_rent"] if "initial_rent" in row_keys else None,
             id_front_path=row["id_front_path"] if "id_front_path" in row_keys else None,
-            id_back_path=row["id_back_path"] if "id_back_path" in row_keys else None
+            id_back_path=row["id_back_path"] if "id_back_path" in row_keys else None,
+            updated_at=row["updated_at"]
         )
 
     def get_lease(self, lease_id: int) -> Optional[Lease]:
@@ -351,7 +371,8 @@ class DatabaseManager:
             amount=row["amount"],
             paid_date=row["paid_date"],
             proof_image_path=row["proof_image_path"] if "proof_image_path" in row_keys else None,
-            payment_method=row["payment_method"] if "payment_method" in row_keys and row["payment_method"] is not None else "TRANSFERENCIA"
+            payment_method=row["payment_method"] if "payment_method" in row_keys and row["payment_method"] is not None else "TRANSFERENCIA",
+            updated_at=row["updated_at"]
         )
 
     def record_payment(
@@ -367,16 +388,17 @@ class DatabaseManager:
         with self.conn:
             self.conn.execute(
                 """
-                INSERT INTO payments (lease_id, billing_year, billing_month, amount, paid_date, proof_image_path, payment_method)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO payments (lease_id, billing_year, billing_month, amount, paid_date, proof_image_path, payment_method, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(lease_id, billing_year, billing_month)
                 DO UPDATE SET
                     amount = excluded.amount,
                     paid_date = excluded.paid_date,
                     proof_image_path = COALESCE(excluded.proof_image_path, payments.proof_image_path),
-                    payment_method = excluded.payment_method
+                    payment_method = excluded.payment_method,
+                    updated_at = excluded.updated_at
                 """,
-                (lease_id, int(billing_year), int(billing_month), float(amount), paid_date, proof_image_path, payment_method)
+                (lease_id, int(billing_year), int(billing_month), float(amount), paid_date, proof_image_path, payment_method, _now())
             )
 
         return self.get_payment(lease_id, billing_year, billing_month)
@@ -480,8 +502,8 @@ class DatabaseManager:
         with self.conn:
             # 1. Finalizar contrato y desocupar habitación
             self.conn.execute(
-                "UPDATE leases SET is_active = 0, end_date = ? WHERE id = ?",
-                (settlement_date, lease_id)
+                "UPDATE leases SET is_active = 0, end_date = ?, updated_at = ? WHERE id = ?",
+                (settlement_date, _now(), lease_id)
             )
             self.conn.execute("UPDATE rooms SET is_occupied = 0 WHERE id = ?", (lease.room_id,))
 

@@ -63,7 +63,12 @@ from core.notifications import (
     get_monthly_reminder_status,
     mark_notification_sent
 )
-from ui.android_bridge import open_whatsapp, request_notification_permission, send_local_notification
+from ui.android_bridge import (
+    get_database_path,
+    open_whatsapp,
+    request_notification_permission,
+    send_local_notification
+)
 
 
 class RenTaloApp(MDApp):
@@ -71,14 +76,7 @@ class RenTaloApp(MDApp):
         super().__init__(**kwargs)
         self.title = "renTalo"
         # Ruta de base de datos configurable (útil para pruebas y producción)
-        if db_path is None:
-            if Path("rentalo.db").exists() or not Path("rentafacil.db").exists():
-                db_file = Path("rentalo.db")
-            else:
-                db_file = Path("rentafacil.db")
-        else:
-            db_file = Path(db_path)
-        self.db = DatabaseManager(db_file)
+        self.db = DatabaseManager(get_database_path() if db_path is None else Path(db_path))
         self.reference_date: date = date.today()
 
     def build(self):

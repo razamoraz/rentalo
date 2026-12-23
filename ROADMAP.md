@@ -1,97 +1,161 @@
-# 🗺️ Hoja de Ruta del Proyecto (renTalo Roadmap)
+# Hoja de ruta de renTalo
 
-> **renTalo** es un juego de palabras (*puzzle word*) que fusiona tres idiomas:
-> - 🇫🇮 **talo:** «casa» o «edificio» en finés.
-> - 🇬🇧 **rent:** «renta» o «alquiler» en inglés.
-> - 🇪🇸 **réntalo:** «¡alquílalo!» en español (*renta + lo*).
+Evaluación y nuevo alcance propuesto · 23 de diciembre de 2026 · **Fase 0 programada, falta probarla en el teléfono**
 
-Documento oficial para el seguimiento de versiones, funcionalidades y próximos hitos de desarrollo para **renTalo**, la aplicación offline-first para la gestión de cuartos en alquiler.
+**Prioridades:** 1) que sea simple, 2) que trabaje sola. Una función que no cumpla ninguna de las dos no entra.
 
 ---
 
-## 📌 Principios de Diseño
-1. **100% Offline-First:** Toda la persistencia reside en SQLite local del dispositivo (`rentalo.db`); ningún dato se envía a servidores externos sin el consentimiento expreso del operador.
-2. **Español Natural:** Toda la terminología, interfaces, reportes de Excel y plantillas de WhatsApp están diseñadas en lenguaje claro, cordial y comprensible para operadores no técnicos.
-3. **Objetivos Táctiles Accesibles:** Botones de al menos 48dp - 52dp y contrastes de color inmediatos (Verde = Pagado, Amarillo = Pendiente días 1-5, Rojo = Atrasado día 6+, Gris = Disponible).
-4. **Desacoplamiento Estricto (TDD):** Lógica pura en `core/` (solo biblioteca estándar de Python) y presentación ligera en `ui/` (KivyMD).
-5. **Métricas de Calidad:** 74 pruebas unitarias e integrales automatizadas con `pytest` que verifican cada funcionalidad antes de su despliegue.
+## 1. Evaluación
+
+**renTalo ya cubre el ciclo completo de un cuarto:** alta, contrato, INE, cobro, comprobante y finiquito.
+Lo que falta no son más funciones, sino tres cosas: que los datos no se puedan perder, que las deudas
+no se olviden al cambiar de mes y que el operador tenga que hacer menos.
+
+| Área | Estado | Motivo |
+|---|---|---|
+| Cuartos y contratos | 🟢 Bien | Alta, edición e INE funcionan. Falta elegir la fecha de inicio. |
+| Fotos y comprobantes | 🟢 Bien | Guardado de fotos confirmado en un Pixel 9a. |
+| WhatsApp | 🟢 Bien | Mensajes listos en un toque; el envío siempre lo confirma una persona. |
+| Finiquito | 🟡 Incompleto | Se calcula y se guarda, pero después no se puede volver a consultar. |
+| Cobro mensual | 🔴 Con huecos | Solo existe el mes actual: los adeudos anteriores desaparecen. |
+| Respaldo | 🟡 Manual | Exportar, combinar y restaurar existen, pero dependen de acordarse. |
+| Seguridad de los datos | 🔴 Riesgo | Actualizar la app borra la base de datos (ver 0.1). |
+| Automatización | 🔴 Casi nula | Los avisos solo salen si se abre la app. |
+| Código y pruebas | 🟢 Bien | Lógica separada de la interfaz, 100 pruebas, APK automático. |
+| iPhone | ⚪ En pausa | Compila, pero nadie lo ha instalado ni probado. Vive en la rama `ios`. |
+
+### Problemas comprobados al evaluar
+
+Revisados en el código o reproducidos con una prueba, de mayor a menor gravedad. La Fase 0 atiende
+1, 2, 6 y 9; el resto sigue pendiente.
+
+1. **Actualizar borra los datos.** La base de datos vive en la carpeta del programa, que Android vacía al
+   instalar una versión nueva. Las fotos se salvan, pero quedan sin contrato.
+2. **Cada APK puede exigir desinstalar.** GitHub no usa una firma fija, y Android rechaza actualizar
+   con una firma distinta.
+3. **Las deudas se olvidan.** Con octubre, noviembre y diciembre sin pagar, el 1 de enero el cuarto aparece
+   «Pendiente» solo de enero. Tampoco se puede registrar un pago de un mes anterior.
+4. **Un pago equivocado no se puede borrar** ni cambiar de monto.
+5. **La fecha se fija al abrir la app.** Si queda abierta al cambiar de mes, registra pagos en el mes anterior.
+6. **Combinar un respaldo viejo pisa datos nuevos.** En la prueba reabrió un contrato ya finalizado y
+   recuperó un teléfono anterior.
+7. **Quien entra después del día 5 aparece «Atrasado» el mismo día.**
+8. **Editar un contrato quita los centavos:** una renta de $2,500.50 se muestra y se guarda como $2,500.
+9. **La copia automática de Android está activada.** Puede subir la base de datos y las INE a la cuenta de
+   Google del teléfono, aunque el proyecto promete que nada sale sin permiso.
 
 ---
 
-## 🚀 Estado de Hitos (Milestones)
+## 2. Nuevo alcance
 
-### ✅ Hito 1: Núcleo de Dominio y Persistencia (Completado)
-- [x] Modelos de datos: `Room`, `Lease`, `Payment`.
-- [x] Base de datos SQLite ([core/database.py](file:///home/razamoraz/Gitprog/rentalo/core/database.py)) con claves foráneas e integridad referencial (`rentalo.db`).
-- [x] Idempotencia en confirmación de pagos mensuales (`UNIQUE(lease_id, billing_year, billing_month)`).
-- [x] Motor de cobro con ventana de 5 días naturales (`PAGADO`, `PENDIENTE` días 1-5, `ATRASADO` día 6+).
-- [x] Exportador CSV con codificación `utf-8-sig` (compatible con acentos en Excel y Sheets).
-- [x] Respaldo y restauración transaccional completa en formato JSON.
-- [x] Verificación semestral de respaldo vencido (`is_backup_overdue(..., days=180)`).
-- [x] 100% cobertura en pruebas unitarias con `pytest` en `tests/`.
+Tamaño: **S** = cambio pequeño · **M** = varias piezas · **L** = grande o con incertidumbre técnica.
 
-### ✅ Hito 2: Interfaz KivyMD y Puente Android (Completado)
-- [x] Tarjetas de habitación codificadas por color:
-  - 🟢 **Verde (`#2E7D32`):** Pagado al corriente.
-  - 🟡 **Amarillo (`#F9A825`):** Pendiente días 1 al 5.
-  - 🔴 **Rojo (`#C62828`):** Atrasado a partir del día 6.
-  - ⚪ **Gris (`#546E7A`):** Cuarto disponible.
-- [x] Banner prominente de advertencia superior cuando el respaldo tiene más de 6 meses.
-- [x] Puente de intents Android ([ui/android_bridge.py](file:///home/razamoraz/Gitprog/rentalo/ui/android_bridge.py)) para WhatsApp y Share Intent con fallback a escritorio.
-- [x] Diálogos táctiles para nuevo cuarto, asignación de inquilino y registro de pago.
+### Fase 0 · No perder datos (obligatoria)
 
-### ✅ Hito 3: Empaquetado Android con Buildozer (Completado)
-- [x] Archivo de especificación [buildozer.spec](file:///home/razamoraz/Gitprog/rentalo/buildozer.spec) configurado para API 34 (Android 14) y MinAPI 21 con el paquete `org.rentalo` / nombre `renTalo`.
-- [x] Permisos requeridos configurados (`POST_NOTIFICATIONS`, `READ/WRITE_EXTERNAL_STORAGE`, `INTERNET`, `VIBRATE`).
+| # | Cambio | Estado |
+|---|---|---|
+| 0.1 | Base de datos fuera de la carpeta del programa | Programado |
+| 0.2 | Firma fija para el APK, para actualizar sin desinstalar | Programado; falta crear la clave en GitHub |
+| 0.3 | Copia automática de Google desactivada | Programado |
+| 0.4 | Al combinar gana el cambio más reciente, los contratos cerrados no se reabren y no se añade un segundo inquilino activo al mismo cuarto | Programado |
 
-### ✅ Hito 4: CI/CD en GitHub Actions y Notificaciones Locales (Completado)
-- [x] Pipeline [.github/workflows/build_apk.yml](file:///home/razamoraz/Gitprog/rentalo/.github/workflows/build_apk.yml) para ejecutar pruebas unitarias bajo Xvfb y compilar el APK automáticamente en cada push a `main` o `master`.
-- [x] Publicación del APK descargable como artefacto (`renTalo-Debug-APK`) en GitHub Actions.
-- [x] Notificaciones locales mensuales en el dispositivo (días 1 al 5 para cobro, día 6+ para atrasados) con control de no duplicación en `settings`.
+**Terminada cuando:** se instala una versión nueva encima de otra y siguen los cuartos, pagos y fotos.
 
-### ✅ Hito 4.1: Depósito en Garantía y Cobros Proporcionales (Completado)
-- [x] Campo `deposit_amount` en el modelo y base de datos con migración automática.
-- [x] Cálculo automático de cobro proporcional por días restantes si el inquilino entra después del día 5 natural.
-- [x] Libertad total del operador para editar o mantener el monto del primer mes.
-- [x] Plantilla de bienvenida en WhatsApp con desglose inicial (depósito + cobro proporcional + renta futura).
-- [x] Desglose de depósito visible en tarjeta de habitación y columna en el reporte CSV.
+> La primera actualización a esta versión todavía borrará los datos: el borrado ocurre antes de que arranque
+> el código nuevo. Hay que hacer un respaldo ZIP antes y usar «RESTAURAR DESDE ZIP» después.
 
-### ✅ Hito 4.2: Edición y Corrección de Contratos (Completado)
-- [x] Función `db.update_lease(...)` para corregir errores de dedo en nombre, teléfono, renta pactada o depósito.
-- [x] Diálogo de edición táctil accesible desde el menú contextual (`⋮`) de cada habitación.
+### Fase 1 · Cobrar bien
 
-### ✅ Hito 4.3: Sincronización e Importación Colaborativa Multi-Supervisor (Completado)
-- [x] Función `merge_database_from_json(...)` para combinar datos de otro supervisor sin sobrescribir ni borrar registros existentes.
-- [x] Asociación automática de habitaciones, inquilinos e integración de nuevos pagos.
-- [x] Botón accesible en el menú de respaldos: *«Combinar datos de otro supervisor (Merge)»*.
+| # | Cambio | Tamaño |
+|---|---|---|
+| 1.1 | Adeudos acumulados: «Debe 2 meses · $5,000» en la tarjeta y en el mensaje de cobro | M |
+| 1.2 | Registrar el pago del mes más antiguo pendiente, siempre completo | M |
+| 1.3 | Deshacer un pago | S |
+| 1.4 | Actualizar la fecha al volver a la app | S |
+| 1.5 | Fecha de inicio elegible y plazo justo para quien entra a mitad de mes | S |
+| 1.6 | Conservar los centavos al editar | S |
 
-### ✅ Hito 4.4: Comprobantes de Pago y Transferencias (Proof of Payment) (Completado)
-- [x] Campos `proof_image_path` y `payment_method` (`TRANSFERENCIA` vs `EFECTIVO`) en modelo `Payment` y SQLite con migración automática.
-- [x] Almacenamiento local offline de capturas y fotos en subcarpeta segura `comprobantes_pagos/`.
-- [x] Botón directo en tarjeta de habitación para consultar el comprobante guardado (`📷 COMPROBANTE`).
-- [x] Integración de columna de comprobante y método en exportaciones Excel CSV, respaldos JSON y merge.
+**Terminada cuando:** un inquilino con dos meses sin pagar se ve, se cobra y se salda sin cuentas a mano.
+
+### Fase 2 · Simplificar
+
+| # | Cambio | Tamaño |
+|---|---|---|
+| 2.1 | Pantalla principal ordenada por urgencia: atrasados, pendientes, pagados, disponibles | S |
+| 2.2 | Resumen en dinero: «Cobrado $8,300 de $14,000» en lugar de conteos | S |
+| 2.3 | Diálogo de pago sin desplazamiento: un botón principal; método y foto quedan como opcionales | S |
+| 2.4 | Quitar duplicados: «Nuevo cuarto» y «Reglamento» están cada uno en dos lugares | S |
+| 2.5 | Pantalla de respaldos con dos acciones: **Guardar** y **Recuperar**; el resto en «Más opciones» | S |
+| 2.6 | Sin datos de ejemplo: al empezar, un solo botón «Agregar mi primer cuarto» | S |
+| 2.7 | Historial del cuarto: inquilinos anteriores, pagos y finiquitos, solo lectura | M |
+
+**Terminada cuando:** una persona que nunca vio la app registra un pago sin ayuda.
+
+### Fase 3 · Automatizar
+
+| # | Cambio | Tamaño |
+|---|---|---|
+| 3.1 | **Respaldo automático semanal** en la carpeta privada de la app, conservando los últimos cuatro | S |
+| 3.2 | **Cobrar a todos:** recorre los pendientes y abre cada WhatsApp ya escrito | M |
+| 3.3 | **Avisos con la app cerrada** los días 1 y 6 | M |
+| 3.4 | **Compartir hacia renTalo:** desde WhatsApp, compartir la captura del SPEI, elegir al inquilino y queda pagado | L |
+
+**Terminada cuando:** el día 1 el teléfono avisa solo y cobrar a todos toma un toque de «enviar» por inquilino.
+
+> 3.1 protege de errores, no de perder el teléfono ni de desinstalar. Por eso incluye un recordatorio mensual para compartir
+> el último respaldo por WhatsApp o Drive.
+
+### Más adelante, solo si hace falta
+
+- Leer el monto y la fecha de la captura del SPEI (requiere probar su precisión con capturas reales).
+- Bloqueo con huella para proteger las INE.
+- Borrar las INE cierto tiempo después de terminar el contrato.
+
+### Fuera del alcance
+
+| Idea | Motivo |
+|---|---|
+| Enviar WhatsApp sin tocar nada | Exige la API de empresas de WhatsApp: internet, cuenta aparte y posibles costos |
+| Servidor o sincronización en la nube | Añade cuentas, costos y mantenimiento |
+| División de servicios (luz, agua) | Ya descartada: están incluidos en la renta |
+| Pagos parciales | Complican cada pantalla y no se aceptan en la práctica |
+| Reportes y gráficas | El CSV y el resumen en dinero bastan |
 
 ---
 
-### ✅ Hito 6: Recibo de Finiquito y Entrega de Habitación por WhatsApp (Completado)
-- [x] Al finalizar un contrato, calculadora interactiva de deducciones de depósito (`DepositDeduction`, `LeaseSettlement` y tabla `lease_settlements`).
-- [x] Cálculo en tiempo real de saldo a favor del inquilino (devolución) o saldo pendiente a favor del arrendador.
-- [x] Generación automática de comprobante formal de finiquito y entrega-recepción formal vía WhatsApp.
-- [x] Botón de envío del *Reglamento Interno de la Casa* en 1 toque por WhatsApp.
-- [x] Preservación transaccional de finiquitos en exportaciones y respaldos JSON.
+## 3. Decisiones tomadas
 
-### ✅ Hito 8: Soporte Multiplataforma Apple (iOS / macOS) (Completado)
-- [x] Workflow de GitHub Actions [.github/workflows/build_ios.yml](file:///home/razamoraz/Gitprog/rentalo/.github/workflows/build_ios.yml) con runner `macos-14` / `macos-15` (Apple Silicon M1/M2) para compilar la app con `kivy-ios`.
-- [x] Adaptación en [ui/android_bridge.py](file:///home/razamoraz/Gitprog/rentalo/ui/android_bridge.py) para apertura de WhatsApp mediante esquema nativo `whatsapp://send` y almacenamiento accesible en `~/Documents`.
-- [x] Pruebas unitarias de compatibilidad iOS en `tests/test_android_bridge.py`.
+| Tema | Decisión |
+|---|---|
+| Privacidad | Automatizar sí, pero ningún dato privado sale del teléfono sin que el operador lo comparta. |
+| Copia de Google | Desactivada. |
+| Varios supervisores | Aún no se sabe. «Combinar» se conserva, con las protecciones de 0.4. |
+| iPhone | En pausa, en la rama `ios`, hasta tener un equipo Apple para probar. |
+| Pagos parciales | No se aceptan. Única excepción: el primer mes es proporcional si se entra después del día 5. |
+
+**Orden:** Fase 0 → 1 → 2 → 3. Si solo se hace una parte: Fase 0 completa, 1.1 a 1.4 y 3.1.
 
 ---
 
-### ✅ Hito 5: Captura y Almacenamiento Local de Identificación (INE / ID) (Completado)
-- [x] Captura de foto frontal y trasera de INE mediante cámara o selector de galería del teléfono (`pick_image_file`, `capture_camera_photo`).
-- [x] Compresión local offline (JPEG optimizado con Pillow) en carpeta privada de la aplicación (`fotos_inquilinos/`).
-- [x] Visor emergente dentro de la app (`show_image_viewer_dialog`) para consultar la identificación y comprobantes sin internet.
-- [x] Vinculación directa en el contrato (`id_front_path`, `id_back_path`), respaldos JSON y menú contextual del cuarto.
+## 4. Principios
 
-### 🚫 Hito 7: Calculadora y División de Servicios Compartidos (Descartado)
-- *Descartado según requerimiento del proyecto: Todos los servicios (luz, agua, gas, internet) están incluidos en la renta mensual.*
+1. **Simple primero.** Cada función nueva debe quitar un paso o reemplazar algo existente.
+2. **Sin internet.** Los datos viven en el teléfono y solo salen cuando el operador los comparte.
+3. **Lenguaje claro** para personas no técnicas, botones de al menos 48dp y un color por estado.
+4. **Lógica en `core/`, pantalla en `ui/`,** con pruebas para cada cambio.
+5. **Probado en un teléfono real** antes de darse por terminado.
+
+## 5. Completado
+
+| Hito | Contenido |
+|---|---|
+| 1–2 | Base de datos, motor de cobro e interfaz con tarjetas por color |
+| 3–4 | APK con Buildozer, GitHub Actions y avisos al abrir la app |
+| 4.1–4.4 | Depósito y proporcional, edición de contratos, combinación de respaldos, comprobantes |
+| 5 | Fotos de INE y visor sin conexión |
+| 6 | Finiquito y reglamento por WhatsApp |
+| 8 | Compilación para iOS (sin probar en un iPhone; ahora en la rama `ios`) |
+| Dic 2026 | Fotos y cámara en Android actual, compartir archivos, importar ZIP con fotos y restaurar todo |
+
+El Hito 7 (división de servicios) se descartó. El detalle anterior está en el historial de Git.

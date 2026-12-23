@@ -60,8 +60,8 @@ android.gradle_dependencies = androidx.core:core:1.6.0
 android.res_xml = build_android/file_paths.xml
 p4a.hook = build_android/p4a_hook.py
 
-# (bool) Enables Android auto backup feature
-android.allow_backup = True
+# (bool) Android auto backup would upload the database and ID photos to the Google account
+android.allow_backup = False
 
 [buildozer]
 

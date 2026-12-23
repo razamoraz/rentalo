@@ -200,9 +200,10 @@ def _restore_backup_data(db: DatabaseManager, data: Dict[str, Any], clear_existi
                 """
                 INSERT INTO leases (
                     id, room_id, tenant_name, tenant_phone, monthly_rent, start_date,
-                    end_date, is_active, deposit_amount, initial_rent, id_front_path, id_back_path
+                    end_date, is_active, deposit_amount, initial_rent, id_front_path, id_back_path,
+                    updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     l.get("id"),
@@ -216,15 +217,16 @@ def _restore_backup_data(db: DatabaseManager, data: Dict[str, Any], clear_existi
                     float(l.get("deposit_amount", 0.0)),
                     float(l["initial_rent"]) if l.get("initial_rent") is not None else None,
                     l.get("id_front_path"),
-                    l.get("id_back_path")
+                    l.get("id_back_path"),
+                    l.get("updated_at")
                 )
             )
 
         for p in data["payments"]:
             db.conn.execute(
                 """
-                INSERT INTO payments (id, lease_id, billing_year, billing_month, amount, paid_date, proof_image_path, payment_method)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO payments (id, lease_id, billing_year, billing_month, amount, paid_date, proof_image_path, payment_method, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     p.get("id"),
@@ -234,7 +236,8 @@ def _restore_backup_data(db: DatabaseManager, data: Dict[str, Any], clear_existi
                     float(p["amount"]),
                     p["paid_date"],
                     p.get("proof_image_path"),
-                    p.get("payment_method", "TRANSFERENCIA")
+                    p.get("payment_method", "TRANSFERENCIA"),
+                    p.get("updated_at")
                 )
             )
 
@@ -277,11 +280,18 @@ def merge_database_from_json(
     Combina e integra datos de otro supervisor desde un archivo JSON sin borrar datos existentes (Merge seguro).
     - Asocia cuartos por nombre o crea los que no existan.
     - Asocia contratos por cuarto, inquilino y fecha de inicio.
-    - Inserta o actualiza pagos mediante la restricción de unicidad (lease_id, billing_year, billing_month).
+    - Si un contrato o pago ya existe, gana la versión modificada más recientemente. Sin fecha de
+      modificación (respaldos antiguos) gana la local, que solo se completa con lo que le falte.
+    - Un contrato finalizado nunca se reabre.
+    - Un contrato activo no se añade a un cuarto con otro contrato activo: se informa en "conflicts".
     - Preserva configuraciones sin sobreescritura destructiva.
     """
     with open(source_path, mode="r", encoding="utf-8") as f:
         return _merge_backup_data(db, json.load(f))
+
+
+def _is_newer(incoming: Optional[str], local: Optional[str]) -> bool:
+    return bool(incoming) and incoming > (local or "")
 
 
 def _merge_backup_data(db: DatabaseManager, data: Dict[str, Any]) -> Dict[str, Any]:
@@ -292,6 +302,7 @@ def _merge_backup_data(db: DatabaseManager, data: Dict[str, Any]) -> Dict[str, A
     leases_count = 0
     payments_count = 0
     settlements_count = 0
+    conflicts: List[str] = []
 
     with db.conn:
         # 1. Procesar Cuartos
@@ -331,86 +342,111 @@ def _merge_backup_data(db: DatabaseManager, data: Dict[str, Any]) -> Dict[str, A
             for l in existing_leases
         }
         lease_id_map: Dict[int, int] = {}
+        new_leases: List[Dict[str, Any]] = []
 
+        # 2a. Contratos que ya existen; primero, porque pueden liberar cuartos
         for l in data["leases"]:
-            old_lease_id = l.get("id")
-            old_room_id = int(l["room_id"])
-            dest_room_id = room_id_map.get(old_room_id)
-
+            dest_room_id = room_id_map.get(int(l["room_id"]))
             if dest_room_id is None:
                 continue
 
-            lease_key = (dest_room_id, l["tenant_name"].strip().lower(), l["start_date"])
+            local = lease_lookup.get((dest_room_id, l["tenant_name"].strip().lower(), l["start_date"]))
+            if local is None:
+                new_leases.append(l)
+                continue
 
-            if lease_key in lease_lookup:
-                dest_lease = lease_lookup[lease_key]
-                if old_lease_id is not None and dest_lease.id is not None:
-                    lease_id_map[old_lease_id] = dest_lease.id
-                db.conn.execute(
-                    """
-                    UPDATE leases
-                    SET tenant_phone = ?, monthly_rent = ?, deposit_amount = ?, is_active = ?, end_date = ?,
-                        id_front_path = COALESCE(?, id_front_path),
-                        id_back_path = COALESCE(?, id_back_path)
-                    WHERE id = ?
-                    """,
-                    (
-                        l["tenant_phone"],
-                        float(l["monthly_rent"]),
-                        float(l.get("deposit_amount", dest_lease.deposit_amount)),
-                        1 if l.get("is_active", True) else 0,
-                        l.get("end_date"),
-                        l.get("id_front_path"),
-                        l.get("id_back_path"),
-                        dest_lease.id
-                    )
+            if l.get("id") is not None:
+                lease_id_map[l["id"]] = local.id
+            incoming_wins = _is_newer(l.get("updated_at"), local.updated_at)
+            front, back = l.get("id_front_path"), l.get("id_back_path")
+            db.conn.execute(
+                """
+                UPDATE leases
+                SET tenant_phone = ?, monthly_rent = ?, deposit_amount = ?, is_active = ?, end_date = ?,
+                    id_front_path = ?, id_back_path = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    l["tenant_phone"] if incoming_wins else local.tenant_phone,
+                    float(l["monthly_rent"]) if incoming_wins else local.monthly_rent,
+                    float(l.get("deposit_amount", local.deposit_amount)) if incoming_wins else local.deposit_amount,
+                    1 if local.is_active and l.get("is_active", True) else 0,
+                    local.end_date or l.get("end_date"),
+                    (front or local.id_front_path) if incoming_wins else (local.id_front_path or front),
+                    (back or local.id_back_path) if incoming_wins else (local.id_back_path or back),
+                    l["updated_at"] if incoming_wins else local.updated_at,
+                    local.id
                 )
-            else:
-                cursor = db.conn.execute(
-                    """
-                    INSERT INTO leases (
-                        room_id, tenant_name, tenant_phone, monthly_rent, start_date,
-                        end_date, is_active, deposit_amount, initial_rent, id_front_path, id_back_path
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        dest_room_id,
-                        l["tenant_name"],
-                        l["tenant_phone"],
-                        float(l["monthly_rent"]),
-                        l["start_date"],
-                        l.get("end_date"),
-                        1 if l.get("is_active", True) else 0,
-                        float(l.get("deposit_amount", 0.0)),
-                        float(l["initial_rent"]) if l.get("initial_rent") is not None else None,
-                        l.get("id_front_path"),
-                        l.get("id_back_path")
-                    )
+            )
+
+        # 2b. Contratos nuevos
+        rooms_in_use = {l.room_id for l in db.get_all_leases(active_only=True)}
+        for l in new_leases:
+            dest_room_id = room_id_map[int(l["room_id"])]
+            is_active = bool(l.get("is_active", True))
+            if is_active and dest_room_id in rooms_in_use:
+                conflicts.append(l["tenant_name"])
+                continue
+
+            cursor = db.conn.execute(
+                """
+                INSERT INTO leases (
+                    room_id, tenant_name, tenant_phone, monthly_rent, start_date,
+                    end_date, is_active, deposit_amount, initial_rent, id_front_path, id_back_path,
+                    updated_at
                 )
-                new_lease_id = cursor.lastrowid
-                if old_lease_id is not None and new_lease_id is not None:
-                    lease_id_map[old_lease_id] = new_lease_id
-                leases_count += 1
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dest_room_id,
+                    l["tenant_name"],
+                    l["tenant_phone"],
+                    float(l["monthly_rent"]),
+                    l["start_date"],
+                    l.get("end_date"),
+                    1 if is_active else 0,
+                    float(l.get("deposit_amount", 0.0)),
+                    float(l["initial_rent"]) if l.get("initial_rent") is not None else None,
+                    l.get("id_front_path"),
+                    l.get("id_back_path"),
+                    l.get("updated_at")
+                )
+            )
+            if l.get("id") is not None:
+                lease_id_map[l["id"]] = cursor.lastrowid
+            if is_active:
+                rooms_in_use.add(dest_room_id)
+            leases_count += 1
 
         # 3. Procesar Pagos
         for p in data["payments"]:
-            old_lease_id = int(p["lease_id"])
-            dest_lease_id = lease_id_map.get(old_lease_id)
-
+            dest_lease_id = lease_id_map.get(int(p["lease_id"]))
             if dest_lease_id is None:
+                continue
+
+            local_pay = db.get_payment(dest_lease_id, int(p["billing_year"]), int(p["billing_month"]))
+            proof = p.get("proof_image_path")
+            if local_pay and not _is_newer(p.get("updated_at"), local_pay.updated_at):
+                if proof and not local_pay.proof_image_path:
+                    db.conn.execute(
+                        "UPDATE payments SET proof_image_path = ? WHERE id = ?", (proof, local_pay.id)
+                    )
                 continue
 
             db.conn.execute(
                 """
-                INSERT INTO payments (lease_id, billing_year, billing_month, amount, paid_date, proof_image_path, payment_method)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO payments (
+                    lease_id, billing_year, billing_month, amount, paid_date,
+                    proof_image_path, payment_method, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(lease_id, billing_year, billing_month)
                 DO UPDATE SET
                     amount = excluded.amount,
                     paid_date = excluded.paid_date,
                     proof_image_path = COALESCE(excluded.proof_image_path, payments.proof_image_path),
-                    payment_method = excluded.payment_method
+                    payment_method = excluded.payment_method,
+                    updated_at = excluded.updated_at
                 """,
                 (
                     dest_lease_id,
@@ -418,8 +454,9 @@ def _merge_backup_data(db: DatabaseManager, data: Dict[str, Any]) -> Dict[str, A
                     int(p["billing_month"]),
                     float(p["amount"]),
                     p["paid_date"],
-                    p.get("proof_image_path"),
-                    p.get("payment_method", "TRANSFERENCIA")
+                    proof,
+                    p.get("payment_method", "TRANSFERENCIA"),
+                    p.get("updated_at")
                 )
             )
             payments_count += 1
@@ -479,7 +516,8 @@ def _merge_backup_data(db: DatabaseManager, data: Dict[str, Any]) -> Dict[str, A
         "rooms_merged": rooms_count,
         "leases_merged": leases_count,
         "payments_merged": payments_count,
-        "settlements_merged": settlements_count
+        "settlements_merged": settlements_count,
+        "conflicts": conflicts
     }
 
 

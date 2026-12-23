@@ -3,6 +3,6 @@
 <paths>
     <files-path name="ine" path="fotos_inquilinos/" />
     <files-path name="comprobantes" path="comprobantes_pagos/" />
-    <files-path name="exportaciones" path="app/exportaciones_rentalo/" />
+    <files-path name="exportaciones" path="exportaciones_rentalo/" />
     <external-path name="respaldos" path="Download/renTalo/" />
 </paths>

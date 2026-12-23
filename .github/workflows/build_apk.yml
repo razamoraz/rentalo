@@ -101,9 +101,32 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-buildozer-project-
 
+      # Android only updates an installed app when the signature matches. Without a fixed key
+      # each run would generate its own, forcing an uninstall that deletes the user's data.
+      - name: Restore fixed signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::ANDROID_DEBUG_KEYSTORE_B64 is not set: this APK cannot update an installed app"
+            exit 0
+          fi
+          mkdir -p ~/.android
+          echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
+
       - name: Build Android APK with Buildozer
         run: |
           buildozer -v android debug
+
+      - name: Check APK signature
+        run: |
+          apksigner=$(ls ~/.buildozer/android/platform/android-sdk/build-tools/*/apksigner | sort -V | tail -1)
+          actual=$("$apksigner" verify --print-certs bin/*.apk | grep -m1 -i 'SHA-256 digest' | awk '{print $NF}')
+          expected=$(keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey \
+            | grep -m1 'SHA256:' | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+          echo "APK: $actual / key: $expected"
+          test -n "$actual" && test "$actual" = "$expected"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v7

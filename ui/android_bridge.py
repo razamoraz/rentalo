@@ -41,6 +41,20 @@ def get_media_directory(subfolder: str) -> Path:
     return dest
 
 
+def get_database_path() -> Path:
+    """
+    Ruta de la base de datos. En Android no puede ser relativa: el directorio de trabajo es la
+    carpeta del programa, que se vacía al instalar cada versión nueva. Si falla, se propaga el
+    error: es preferible no arrancar que guardar datos donde se van a borrar.
+    """
+    if _is_android():
+        from android.storage import app_storage_path  # type: ignore
+        return Path(app_storage_path()) / "rentalo.db"
+    if Path("rentalo.db").exists() or not Path("rentafacil.db").exists():
+        return Path("rentalo.db")
+    return Path("rentafacil.db")
+
+
 def save_compressed_image(
     source_path: str,
     subfolder: str,
@@ -279,8 +293,7 @@ def get_export_directory() -> Path:
         export_dir.mkdir(parents=True, exist_ok=True)
     except Exception:
         # Respaldo si no hay permisos en la ruta preferida
-        export_dir = Path("exportaciones_rentalo")
-        export_dir.mkdir(parents=True, exist_ok=True)
+        export_dir = get_media_directory("exportaciones_rentalo")
 
     return export_dir
 

@@ -36,6 +36,7 @@ class Lease:
     initial_rent: Optional[float] = None
     id_front_path: Optional[str] = None
     id_back_path: Optional[str] = None
+    updated_at: Optional[str] = None  # UTC ISO; decide qué versión gana al combinar
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -54,7 +55,8 @@ class Lease:
             deposit_amount=float(data.get("deposit_amount", 0.0)),
             initial_rent=float(data["initial_rent"]) if data.get("initial_rent") is not None else None,
             id_front_path=data.get("id_front_path"),
-            id_back_path=data.get("id_back_path")
+            id_back_path=data.get("id_back_path"),
+            updated_at=data.get("updated_at")
         )
 
 
@@ -68,6 +70,7 @@ class Payment:
     paid_date: str  # ISO YYYY-MM-DD
     proof_image_path: Optional[str] = None
     payment_method: str = "TRANSFERENCIA"
+    updated_at: Optional[str] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -82,7 +85,8 @@ class Payment:
             amount=float(data["amount"]),
             paid_date=data["paid_date"],
             proof_image_path=data.get("proof_image_path"),
-            payment_method=data.get("payment_method", "TRANSFERENCIA")
+            payment_method=data.get("payment_method", "TRANSFERENCIA"),
+            updated_at=data.get("updated_at")
         )
 
 

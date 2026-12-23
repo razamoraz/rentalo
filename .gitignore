@@ -9,4 +9,7 @@ exportaciones_rentalo/
 fotos_inquilinos/
 .buildozer/
 bin/
-
+*.zip
+*.keystore
+*.jks
+*.b64

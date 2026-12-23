@@ -65,7 +65,7 @@ Los workflows `.github/workflows/build_apk.yml` y `.github/workflows/build_ios.y
 
 ## 🗺️ Hoja de Ruta y Soporte Multiplataforma (Android / iOS)
 
-Consulta [ROADMAP.md](file:///home/razamoraz/Gitprog/rentalo/ROADMAP.md) para conocer el desglose detallado de todos los hitos completados (1 al 6 y 8) y las decisiones de alcance del proyecto.
+Consulta [ROADMAP.md](ROADMAP.md) para conocer la evaluación actual, el nuevo alcance propuesto y las decisiones pendientes.
 
 ---
 

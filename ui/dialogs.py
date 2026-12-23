@@ -1160,6 +1160,7 @@ def show_backup_manager_dialog(
                 return
             try:
                 stats = merge_backup_file(db, path, get_media_directory)
+                conflicts = stats["conflicts"]
                 photos = f", +{stats['images_merged']} fotos" if "images_merged" in stats else ""
                 if stats.get("images_skipped"):
                     photos += f" ({stats['images_skipped']} no incluidas en el respaldo)"
@@ -1169,6 +1170,8 @@ def show_backup_manager_dialog(
                     f"+{stats['payments_merged']} pagos, +{stats.get('settlements_merged', 0)} finiquitos"
                     f"{photos}."
                 )
+                if conflicts:
+                    show_merge_conflicts_dialog(conflicts)
                 if dialog:
                     dialog.dismiss()
                 on_backup_completed()
@@ -1303,6 +1306,21 @@ def show_backup_manager_dialog(
                 on_release=lambda x: dialog.dismiss()
             )
         ]
+    )
+    dialog.open()
+    return dialog
+
+
+def show_merge_conflicts_dialog(tenant_names: list) -> MDDialog:
+    """Avisa qué contratos no se añadieron porque su cuarto ya tiene otro inquilino activo."""
+    dialog = MDDialog(
+        title="Contratos no añadidos",
+        text=(
+            "Estos inquilinos no se añadieron porque su cuarto ya tiene otro contrato activo "
+            f"en este teléfono: {', '.join(tenant_names)}.\n\n"
+            "Si alguno es correcto, finalice el contrato actual y vuelva a importar el respaldo."
+        ),
+        buttons=[MDFlatButton(text="ENTENDIDO", on_release=lambda x: dialog.dismiss())]
     )
     dialog.open()
     return dialog

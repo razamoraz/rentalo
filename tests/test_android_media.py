@@ -272,6 +272,22 @@ def test_build_hook_adds_provider_once(tmp_path, monkeypatch):
     assert len(providers) == 1
 
 
+def test_database_lives_outside_the_program_folder(fake, tmp_path):
+    storage = types.ModuleType("android.storage")
+    storage.app_storage_path = lambda: str(tmp_path / "files")
+    with patch.dict(sys.modules, {"android.storage": storage}):
+        assert android_bridge.get_database_path() == tmp_path / "files" / "rentalo.db"
+
+    # Sin la ruta segura debe fallar, no usar la carpeta que se borra al actualizar
+    with patch.dict(sys.modules, {"android.storage": None}), pytest.raises(ImportError):
+        android_bridge.get_database_path()
+
+
+def test_spec_keeps_data_out_of_google_backup():
+    spec = (Path(__file__).parent.parent / "buildozer.spec").read_text(encoding="utf-8")
+    assert "android.allow_backup = False" in spec.splitlines()
+
+
 def test_spec_does_not_declare_blocking_permissions():
     spec = (Path(__file__).parent.parent / "buildozer.spec").read_text(encoding="utf-8")
     line = next(l for l in spec.splitlines() if l.startswith("android.permissions"))
