@@ -3,7 +3,7 @@ name: Build iOS App (renTalo)
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [ ios ]
     paths:
       - 'main.py'
       - 'core/**'
